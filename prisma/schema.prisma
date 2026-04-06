@@ -1,0 +1,400 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─────────────────────────────────────────────────
+// Enums
+// ─────────────────────────────────────────────────
+
+enum SubscriptionTier {
+  free
+  premium
+}
+
+enum SubscriptionStatus {
+  active
+  canceled
+  past_due
+  trialing
+}
+
+enum SubscriptionPlan {
+  monthly
+  annual
+}
+
+enum QuestionType {
+  multiple_choice
+  grid_in
+}
+
+enum Difficulty {
+  easy
+  medium
+  hard
+}
+
+enum QuestionSource {
+  original
+  college_board
+  adapted
+}
+
+enum AttemptStatus {
+  in_progress
+  completed
+  abandoned
+}
+
+enum PracticeStatus {
+  in_progress
+  completed
+}
+
+enum InteractionType {
+  hint
+  explanation
+  follow_up
+}
+
+enum MasteryLevel {
+  not_started
+  learning
+  practicing
+  mastered
+}
+
+// ─────────────────────────────────────────────────
+// User / Auth
+// ─────────────────────────────────────────────────
+
+model Profile {
+  id               String           @id @default(uuid())
+  email            String           @unique
+  fullName         String?
+  avatarUrl        String?
+  subscriptionTier SubscriptionTier @default(free)
+  targetScore      Int?
+  testDate         DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  subscription     Subscription?
+  testAttempts     TestAttempt[]
+  practiceSessions PracticeSession[]
+  lessonCompletions LessonCompletion[]
+  topicMastery     TopicMastery[]
+  aiInteractions   AiInteraction[]
+
+  @@map("profiles")
+}
+
+model Subscription {
+  id                   String             @id @default(uuid())
+  userId               String             @unique
+  stripeCustomerId     String?
+  stripeSubscriptionId String?
+  status               SubscriptionStatus
+  plan                 SubscriptionPlan?
+  currentPeriodEnd     DateTime?
+  createdAt            DateTime           @default(now())
+
+  user Profile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("subscriptions")
+}
+
+// ─────────────────────────────────────────────────
+// Content Hierarchy
+// ─────────────────────────────────────────────────
+
+model Subject {
+  id          String  @id @default(uuid())
+  name        String
+  slug        String  @unique
+  description String?
+  icon        String?
+
+  topics Topic[]
+
+  @@map("subjects")
+}
+
+model Topic {
+  id          String  @id @default(uuid())
+  subjectId   String
+  name        String
+  slug        String  @unique
+  description String?
+  orderIndex  Int     @default(0)
+  isPremium   Boolean @default(false)
+
+  subject      Subject        @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  lessons      Lesson[]
+  questions    Question[]
+  topicMastery TopicMastery[]
+
+  @@map("topics")
+}
+
+model Lesson {
+  id               String   @id @default(uuid())
+  topicId          String
+  title            String
+  slug             String   @unique
+  contentPath      String
+  orderIndex       Int      @default(0)
+  estimatedMinutes Int      @default(10)
+  isPremium        Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  topic       Topic              @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  completions LessonCompletion[]
+
+  @@map("lessons")
+}
+
+// ─────────────────────────────────────────────────
+// Questions
+// ─────────────────────────────────────────────────
+
+model Passage {
+  id        String  @id @default(uuid())
+  title     String?
+  body      String
+  source    String?
+  wordCount Int?
+
+  questions Question[]
+
+  @@map("passages")
+}
+
+model Question {
+  id            String         @id @default(uuid())
+  topicId       String
+  passageId     String?
+  type          QuestionType
+  difficulty    Difficulty
+  source        QuestionSource @default(original)
+  stem          String
+  imageUrl      String?
+  correctAnswer String
+  explanation   String
+  hint1         String?
+  hint2         String?
+  isPremium     Boolean        @default(false)
+  tags          String[]       @default([])
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  topic          Topic                   @relation(fields: [topicId], references: [id])
+  passage        Passage?                @relation(fields: [passageId], references: [id])
+  choices        QuestionChoice[]
+  testQuestions  TestModuleQuestion[]
+  attemptAnswers TestAttemptAnswer[]
+  sessionAnswers PracticeSessionAnswer[]
+  aiInteractions AiInteraction[]
+
+  @@map("questions")
+}
+
+model QuestionChoice {
+  id         String  @id @default(uuid())
+  questionId String
+  label      String
+  text       String
+  isCorrect  Boolean
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@map("question_choices")
+}
+
+// ─────────────────────────────────────────────────
+// Full Practice Tests
+// ─────────────────────────────────────────────────
+
+model PracticeTest {
+  id               String  @id @default(uuid())
+  title            String
+  description      String?
+  isAdaptive       Boolean @default(true)
+  isPremium        Boolean @default(false)
+  totalQuestions   Int
+  timeLimitMinutes Int?
+
+  createdAt DateTime @default(now())
+
+  modules  TestModule[]
+  attempts TestAttempt[]
+
+  @@map("practice_tests")
+}
+
+model TestModule {
+  id               String @id @default(uuid())
+  testId           String
+  subjectId        String
+  moduleNumber     Int
+  timeLimitMinutes Int
+  questionCount    Int
+  orderIndex       Int
+
+  test      PracticeTest        @relation(fields: [testId], references: [id], onDelete: Cascade)
+  questions TestModuleQuestion[]
+  answers   TestAttemptAnswer[]
+
+  @@map("test_modules")
+}
+
+model TestModuleQuestion {
+  id         String @id @default(uuid())
+  moduleId   String
+  questionId String
+  orderIndex Int
+
+  module   TestModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  question Question   @relation(fields: [questionId], references: [id])
+
+  @@unique([moduleId, questionId])
+  @@map("test_module_questions")
+}
+
+// ─────────────────────────────────────────────────
+// Test Attempts
+// ─────────────────────────────────────────────────
+
+model TestAttempt {
+  id               String        @id @default(uuid())
+  userId           String
+  testId           String
+  status           AttemptStatus @default(in_progress)
+  startedAt        DateTime      @default(now())
+  completedAt      DateTime?
+  totalScore       Int?
+  mathScore        Int?
+  rwScore          Int?
+  timeTakenSeconds Int?
+
+  user    Profile             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  test    PracticeTest        @relation(fields: [testId], references: [id])
+  answers TestAttemptAnswer[]
+
+  @@map("test_attempts")
+}
+
+model TestAttemptAnswer {
+  id               String   @id @default(uuid())
+  attemptId        String
+  questionId       String
+  moduleId         String
+  answerGiven      String?
+  isCorrect        Boolean?
+  isFlagged        Boolean  @default(false)
+  timeSpentSeconds Int      @default(0)
+  orderShown       Int
+
+  attempt  TestAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question Question    @relation(fields: [questionId], references: [id])
+  module   TestModule  @relation(fields: [moduleId], references: [id])
+
+  @@map("test_attempt_answers")
+}
+
+// ─────────────────────────────────────────────────
+// Practice Sessions
+// ─────────────────────────────────────────────────
+
+model PracticeSession {
+  id            String         @id @default(uuid())
+  userId        String
+  topicId       String?
+  difficulty    Difficulty?
+  status        PracticeStatus @default(in_progress)
+  questionCount Int
+  correctCount  Int            @default(0)
+  startedAt     DateTime       @default(now())
+  completedAt   DateTime?
+
+  user    Profile                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  answers PracticeSessionAnswer[]
+
+  @@map("practice_sessions")
+}
+
+model PracticeSessionAnswer {
+  id               String   @id @default(uuid())
+  sessionId        String
+  questionId       String
+  answerGiven      String
+  isCorrect        Boolean
+  timeSpentSeconds Int      @default(0)
+  hintsUsed        Int      @default(0)
+  aiHelpUsed       Boolean  @default(false)
+  createdAt        DateTime @default(now())
+
+  session  PracticeSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  question Question        @relation(fields: [questionId], references: [id])
+
+  @@map("practice_session_answers")
+}
+
+// ─────────────────────────────────────────────────
+// Progress & Mastery
+// ─────────────────────────────────────────────────
+
+model LessonCompletion {
+  id          String   @id @default(uuid())
+  userId      String
+  lessonId    String
+  completedAt DateTime @default(now())
+
+  user   Profile @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lesson Lesson  @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, lessonId])
+  @@map("lesson_completions")
+}
+
+model TopicMastery {
+  id               String       @id @default(uuid())
+  userId           String
+  topicId          String
+  questionsSeen    Int          @default(0)
+  questionsCorrect Int          @default(0)
+  accuracy         Float        @default(0)
+  lastPracticedAt  DateTime?
+  masteryLevel     MasteryLevel @default(not_started)
+
+  user  Profile @relation(fields: [userId], references: [id], onDelete: Cascade)
+  topic Topic   @relation(fields: [topicId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, topicId])
+  @@map("topic_mastery")
+}
+
+// ─────────────────────────────────────────────────
+// AI Interactions
+// ─────────────────────────────────────────────────
+
+model AiInteraction {
+  id              String          @id @default(uuid())
+  userId          String
+  questionId      String
+  interactionType InteractionType
+  studentMessage  String?
+  aiResponse      String
+  tokensUsed      Int             @default(0)
+  createdAt       DateTime        @default(now())
+
+  user     Profile  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question Question @relation(fields: [questionId], references: [id])
+
+  @@map("ai_interactions")
+}
